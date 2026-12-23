@@ -79,7 +79,7 @@ impl<'a> FromParam<'a> for Ulid {
 
     /// A value is successfully parsed if `param` is a properly formatted Ulid.
     /// Otherwise, an error is returned.
-    #[inline(always)]
+    #[inline]
     fn from_param(param: &'a str) -> Result<Ulid, Self::Error> {
         param.parse()
     }
