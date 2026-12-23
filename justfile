@@ -22,7 +22,7 @@ build toolchain *FLAGS:
 
 # perform a build for every supported toolchain
 all *FLAGS:
-    just build "+1.88" {{FLAGS}}
+    just build "+1.95" {{FLAGS}}
     just build "+stable" {{FLAGS}}
     just build "+beta" {{FLAGS}}
     just build "+nightly" {{FLAGS}}
