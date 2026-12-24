@@ -174,7 +174,7 @@
 use time::OffsetDateTime;
 
 #[cfg(feature = "chrono")]
-use chrono::prelude::{DateTime, TimeZone, Utc};
+use chrono::prelude::{DateTime, Utc};
 
 use std::fmt;
 use std::str::FromStr;
@@ -725,12 +725,8 @@ impl Ulid {
     #[cfg(feature = "chrono")]
     #[must_use]
     pub fn datetime(&self) -> DateTime<Utc> {
-        use chrono::LocalResult;
-
-        match Utc.timestamp_millis_opt(self.timestamp() as i64) {
-            LocalResult::Single(dt) => dt,
-            _ => panic!("Incorrect timestamp_millis"),
-        }
+        DateTime::from_timestamp_millis(self.timestamp() as i64)
+            .expect("Incorrect timestamp_millis")
     }
 
     /// Returns the timestamp of this ULID as a `OffsetDateTime`.
@@ -1373,6 +1369,14 @@ mod tests {
                 rand::rand_core::utils::fill_bytes_via_next_word(dst, || self.try_next_u64())
             }
         }
+
+        #[test]
+        fn fill_bytes_with_full_and_partial_words() {
+            let mut rng = StepRng::new(1, 1);
+            let mut bytes = [0; 11];
+            rng.try_fill_bytes(&mut bytes).unwrap();
+            assert_eq!(bytes, [1, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0]);
+        }
     }
 
     const PAST_TIMESTAMP: u64 = 1_481_195_424_879;
@@ -1383,6 +1387,98 @@ mod tests {
 
     const MIN_TIMESTAMP: u64 = 0;
     const MIN_TIMESTAMP_PART: &str = "0000000000";
+
+    #[test]
+    fn byte_array_and_tuple_conversions() {
+        for (value, halves) in [
+            (0, (0, 0)),
+            (u128::MAX, (u64::MAX, u64::MAX)),
+            (
+                0x1122_3344_5566_7788_99AA_BBCC_DDEE_F00F,
+                (0x1122_3344_5566_7788, 0x99AA_BBCC_DDEE_F00F),
+            ),
+        ] {
+            let bytes = value.to_be_bytes();
+            let ulid = Ulid::from(bytes);
+            assert_eq!(u128::from(ulid), value);
+            assert_eq!(<(u64, u64)>::from(ulid), halves);
+            assert_eq!(<[u8; 16]>::from(Ulid::from(halves)), bytes);
+        }
+    }
+
+    #[cfg(feature = "chrono")]
+    #[test]
+    fn datetime_timestamp_millis() {
+        for timestamp in [MIN_TIMESTAMP, 1_523_144_390_168, MAX_TIMESTAMP] {
+            let ulid = Ulid::from(u128::from(timestamp) << 80);
+            assert_eq!(ulid.datetime().timestamp_millis(), timestamp as i64);
+        }
+    }
+
+    #[cfg(all(feature = "rand", any(feature = "chrono", feature = "time")))]
+    #[test]
+    fn test_generate_ulid_string() {
+        let text = generate_ulid_string();
+        assert_eq!(text.len(), 26);
+        assert_eq!(text.parse::<Ulid>().unwrap().to_string(), text);
+    }
+
+    #[cfg(all(feature = "rand", any(feature = "chrono", feature = "time")))]
+    #[test]
+    fn test_generate_ulid_bytes() {
+        let bytes = generate_ulid_bytes();
+        let ulid = Ulid::from(bytes);
+        assert_ne!(ulid.timestamp(), 0);
+        assert_eq!(<[u8; 16]>::from(ulid), bytes);
+    }
+
+    #[cfg(all(feature = "rand", any(feature = "chrono", feature = "time")))]
+    #[test]
+    fn monotonic_generation_after_epoch() {
+        let previous = Ulid::from(0);
+        assert!(Ulid::next_monotonic(previous) > previous);
+        assert!(Ulid::next_strictly_monotonic(previous).unwrap() > previous);
+    }
+
+    #[cfg(feature = "rand")]
+    #[test]
+    fn monotonic_generation_with_fixed_timestamps() {
+        let previous = Ulid::from(0);
+        let mut rng = mock_rand::StepRng::new(7, 0);
+        for (timestamp, expected) in [
+            (0, Ulid::from(1)),
+            (1, Ulid::from(0x0000_0000_0001_0007_0000_0000_0000_0007)),
+        ] {
+            assert_eq!(
+                Ulid::next_monotonic_from_timestamp_with_rng(previous, timestamp, &mut rng),
+                expected
+            );
+            let strict = Ulid::next_strictly_monotonic_from_timestamp_with_rng(
+                previous, timestamp, &mut rng,
+            );
+            assert_eq!(strict, Some(expected));
+        }
+    }
+
+    #[cfg(feature = "rand")]
+    #[test]
+    fn monotonic_generation_on_overflow_and_clock_rollback() {
+        let mut rng = mock_rand::StepRng::new(0, 0);
+        let max = Ulid::from(u128::MAX);
+        assert_eq!(
+            Ulid::next_monotonic_from_timestamp_with_rng(max, MAX_TIMESTAMP, &mut rng),
+            Ulid::from(u128::from(MAX_TIMESTAMP) << 80)
+        );
+        assert_eq!(
+            Ulid::next_strictly_monotonic_from_timestamp_with_rng(max, MAX_TIMESTAMP, &mut rng),
+            None
+        );
+        let previous = Ulid::from(1_u128 << 80);
+        assert_eq!(
+            Ulid::next_strictly_monotonic_from_timestamp_with_rng(previous, 0, &mut rng),
+            None
+        );
+    }
 
     #[test]
     fn increment() {
