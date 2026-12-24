@@ -64,8 +64,16 @@ jobs:
         run: rustup toolchain install stable --profile minimal --component llvm-tools-preview
       - name: Install cargo-llvm-cov
         uses: taiki-e/install-action@cargo-llvm-cov
-      - name: Generate coverage report
-        run: cargo +stable llvm-cov --locked --all-features --lcov --output-path lcov.info
+      - name: Clean coverage artifacts
+        run: cargo +stable llvm-cov clean --workspace
+      - name: Collect coverage with all features
+        run: cargo +stable llvm-cov --locked --no-report --all-features
+      - name: Collect coverage without default features
+        run: cargo +stable llvm-cov --locked --no-report --no-default-features
+      - name: Collect coverage with chrono instead of time
+        run: cargo +stable llvm-cov --locked --no-report --no-default-features --features "chrono rand serde"
+      - name: Generate combined coverage report
+        run: cargo +stable llvm-cov report --lcov --output-path lcov.info
       - name: Upload coverage to Codecov
         uses: codecov/codecov-action@v7
         with:
