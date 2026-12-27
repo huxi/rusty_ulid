@@ -28,7 +28,7 @@
  * you may not use this file except in compliance with the License.
  * You may obtain a copy of the License at
  *
- *     http://www.apache.org/licenses/LICENSE-2.0
+ *     https://www.apache.org/licenses/LICENSE-2.0
  *
  * Unless required by applicable law or agreed to in writing, software
  * distributed under the License is distributed on an "AS IS" BASIS,
@@ -38,76 +38,57 @@
  */
 
 #![deny(missing_docs)]
-use std::error::Error;
-use std::fmt;
+#[cfg(feature = "alloc")]
+use alloc::string::String;
+use core::error::Error;
+use core::fmt;
 
-#[rustfmt::skip]
-static ENCODING_DIGITS: [char; 32] = [
-    '0', '1', '2', '3', '4', '5', '6', '7', '8', '9',
-    'A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'J', 'K',
-    'M', 'N', 'P', 'Q', 'R', 'S', 'T', 'V', 'W', 'X',
-    'Y', 'Z',
-];
+const ENCODING_DIGITS: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 
-fn resolve_u64_value_for_char(c: char) -> Result<u64, DecodingError> {
-    let index = c as usize;
-    if index < DECODING_DIGITS.len()
-        && let Some(u8_value) = DECODING_DIGITS[index]
-    {
-        return Ok(u64::from(u8_value));
+const INVALID_DIGIT: u8 = u8::MAX;
+static DECODING_DIGITS: [u8; 256] = {
+    let mut table = [INVALID_DIGIT; 256];
+    let mut i = 0;
+    while i < ENCODING_DIGITS.len() {
+        let c = ENCODING_DIGITS[i];
+        table[c as usize] = i as u8;
+        table[c.to_ascii_lowercase() as usize] = i as u8;
+        i += 1;
     }
-    Err(DecodingError::InvalidChar(c))
-}
+    table[b'o' as usize] = 0;
+    table[b'O' as usize] = 0;
+    table[b'l' as usize] = 1;
+    table[b'L' as usize] = 1;
+    table[b'i' as usize] = 1;
+    table[b'I' as usize] = 1;
+    table
+};
 
-fn resolve_u128_value_for_char(c: char) -> Result<u128, DecodingError> {
-    let index = c as usize;
-    if index < DECODING_DIGITS.len()
-        && let Some(u8_value) = DECODING_DIGITS[index]
-    {
-        return Ok(u128::from(u8_value));
+// Called only for an existing byte after an ASCII-only prefix. The suffix is
+// nonempty and starts at a character boundary. Since the input is a str, the
+// first byte and its continuation bytes always form a valid Unicode scalar.
+// Decode just that scalar here because str::chars is not const on Rust 1.89.
+#[cold]
+const fn invalid_char(input: &str, i: usize) -> DecodingError {
+    let (_, suffix) = input.as_bytes().split_at(i);
+    let (&first, mut rest) = suffix.split_first().unwrap();
+    if first.is_ascii() {
+        return DecodingError::InvalidChar(first as char);
     }
-    Err(DecodingError::InvalidChar(c))
+    let mut code = (first & (0x7f >> first.leading_ones())) as u32;
+    while let Some((&byte, tail)) = rest.split_first() {
+        if byte & 0xc0 != 0x80 {
+            break;
+        }
+        code = (code << 6) | (byte & 0x3f) as u32;
+        rest = tail;
+    }
+    DecodingError::InvalidChar(char::from_u32(code).unwrap())
 }
-
-#[rustfmt::skip]
-static DECODING_DIGITS: [Option<u8>; 123] = [
-    // 0
-    None, None, None, None, None, None, None, None,
-    // 8
-    None, None, None, None, None, None, None, None,
-    // 16
-    None, None, None, None, None, None, None, None,
-    // 24
-    None, None, None, None, None, None, None, None,
-    // 32
-    None, None, None, None, None, None, None, None,
-    // 40
-    None, None, None, None, None, None, None, None,
-    // 48
-    Some(0), Some(1), Some(2), Some(3), Some(4), Some(5), Some(6), Some(7),
-    // 56
-    Some(8), Some(9), None, None, None, None, None, None,
-    // 64
-    None, Some(10), Some(11), Some(12), Some(13), Some(14), Some(15), Some(16),
-    // 72
-    Some(17), Some(1), Some(18), Some(19), Some(1), Some(20), Some(21), Some(0),
-    // 80
-    Some(22), Some(23), Some(24), Some(25), Some(26), None, Some(27), Some(28),
-    // 88
-    Some(29), Some(30), Some(31), None, None, None, None, None,
-    // 96
-    None, Some(10), Some(11), Some(12), Some(13), Some(14), Some(15), Some(16),
-    // 104
-    Some(17), Some(1), Some(18), Some(19), Some(1), Some(20), Some(21), Some(0),
-    // 112
-    Some(22), Some(23), Some(24), Some(25), Some(26), None, Some(27), Some(28),
-    // 120
-    Some(29), Some(30), Some(31),
-];
 
 /// Error that can occur while decoding a [crockford Base32][crockford] string.
 ///
-/// [crockford]: https://crockford.com/wrmg/base32.html
+/// [crockford]: https://www.crockford.com/base32.html
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DecodingError {
     /// The length of the parsed string or given slice of bytes does not conform to requirements.
@@ -116,7 +97,7 @@ pub enum DecodingError {
     /// The parsed string contains a character that is not allowed in a
     /// [crockford Base32][crockford] string.
     ///
-    /// [crockford]: https://crockford.com/wrmg/base32.html
+    /// [crockford]: https://www.crockford.com/base32.html
     InvalidChar(char),
 
     /// Parsing the string overflowed the result value bits.
@@ -136,11 +117,54 @@ impl fmt::Display for DecodingError {
 }
 
 const MASK_U64: u64 = 0b11111;
-const MASK_U128: u128 = 0b11111;
+
+/// Encodes a 128-bit value as 26 canonical Crockford Base32 ASCII bytes.
+#[must_use]
+pub const fn encode_crockford_u128(value: u128) -> [u8; 26] {
+    encode_crockford_u64_tuple(((value >> 64) as u64, value as u64))
+}
+
+/// Encodes the high and low halves of a ULID as 26 Crockford Base32 ASCII bytes.
+#[must_use]
+pub const fn encode_crockford_u64_tuple((high, low): (u64, u64)) -> [u8; 26] {
+    [
+        ENCODING_DIGITS[(high >> 61) as usize],
+        ENCODING_DIGITS[((high >> 56) & MASK_U64) as usize],
+        ENCODING_DIGITS[((high >> 51) & MASK_U64) as usize],
+        ENCODING_DIGITS[((high >> 46) & MASK_U64) as usize],
+        ENCODING_DIGITS[((high >> 41) & MASK_U64) as usize],
+        ENCODING_DIGITS[((high >> 36) & MASK_U64) as usize],
+        ENCODING_DIGITS[((high >> 31) & MASK_U64) as usize],
+        ENCODING_DIGITS[((high >> 26) & MASK_U64) as usize],
+        ENCODING_DIGITS[((high >> 21) & MASK_U64) as usize],
+        ENCODING_DIGITS[((high >> 16) & MASK_U64) as usize],
+        ENCODING_DIGITS[((high >> 11) & MASK_U64) as usize],
+        ENCODING_DIGITS[((high >> 6) & MASK_U64) as usize],
+        ENCODING_DIGITS[((high >> 1) & MASK_U64) as usize],
+        // Digit 14 spans the low bit of high and the top four bits of low.
+        ENCODING_DIGITS[(((high & 1) << 4) | (low >> 60)) as usize],
+        ENCODING_DIGITS[((low >> 55) & MASK_U64) as usize],
+        ENCODING_DIGITS[((low >> 50) & MASK_U64) as usize],
+        ENCODING_DIGITS[((low >> 45) & MASK_U64) as usize],
+        ENCODING_DIGITS[((low >> 40) & MASK_U64) as usize],
+        ENCODING_DIGITS[((low >> 35) & MASK_U64) as usize],
+        ENCODING_DIGITS[((low >> 30) & MASK_U64) as usize],
+        ENCODING_DIGITS[((low >> 25) & MASK_U64) as usize],
+        ENCODING_DIGITS[((low >> 20) & MASK_U64) as usize],
+        ENCODING_DIGITS[((low >> 15) & MASK_U64) as usize],
+        ENCODING_DIGITS[((low >> 10) & MASK_U64) as usize],
+        ENCODING_DIGITS[((low >> 5) & MASK_U64) as usize],
+        ENCODING_DIGITS[(low & MASK_U64) as usize],
+    ]
+}
+
+pub(crate) fn as_str(bytes: &[u8; 26]) -> &str {
+    core::str::from_utf8(bytes).expect("Crockford Base32 digits are ASCII")
+}
 
 /// Appends the [crockford Base32][crockford] representation of the `u128` to `to_append_to`.
 ///
-/// [crockford]: https://crockford.com/wrmg/base32.html
+/// [crockford]: https://www.crockford.com/base32.html
 ///
 /// # Examples
 ///
@@ -171,45 +195,22 @@ const MASK_U128: u128 = 0b11111;
 /// append_crockford_u128(0xFFFF_FFFF_FFFF_FFFF_FFFF_FFFF_FFFF_FFFF, &mut a_string);
 /// assert_eq!(a_string, "7ZZZZZZZZZZZZZZZZZZZZZZZZZ");
 /// ```
+#[cfg(feature = "alloc")]
 pub fn append_crockford_u128(value: u128, to_append_to: &mut String) {
-    to_append_to.push(ENCODING_DIGITS[(value >> 125) as usize]);
-    to_append_to.push(ENCODING_DIGITS[((value >> 120) & MASK_U128) as usize]);
-    to_append_to.push(ENCODING_DIGITS[((value >> 115) & MASK_U128) as usize]);
-    to_append_to.push(ENCODING_DIGITS[((value >> 110) & MASK_U128) as usize]);
-    to_append_to.push(ENCODING_DIGITS[((value >> 105) & MASK_U128) as usize]);
-    to_append_to.push(ENCODING_DIGITS[((value >> 100) & MASK_U128) as usize]);
-    to_append_to.push(ENCODING_DIGITS[((value >> 95) & MASK_U128) as usize]);
-    to_append_to.push(ENCODING_DIGITS[((value >> 90) & MASK_U128) as usize]);
-    to_append_to.push(ENCODING_DIGITS[((value >> 85) & MASK_U128) as usize]);
-    to_append_to.push(ENCODING_DIGITS[((value >> 80) & MASK_U128) as usize]);
-    to_append_to.push(ENCODING_DIGITS[((value >> 75) & MASK_U128) as usize]);
-    to_append_to.push(ENCODING_DIGITS[((value >> 70) & MASK_U128) as usize]);
-    to_append_to.push(ENCODING_DIGITS[((value >> 65) & MASK_U128) as usize]);
-    to_append_to.push(ENCODING_DIGITS[((value >> 60) & MASK_U128) as usize]);
-    to_append_to.push(ENCODING_DIGITS[((value >> 55) & MASK_U128) as usize]);
-    to_append_to.push(ENCODING_DIGITS[((value >> 50) & MASK_U128) as usize]);
-    to_append_to.push(ENCODING_DIGITS[((value >> 45) & MASK_U128) as usize]);
-    to_append_to.push(ENCODING_DIGITS[((value >> 40) & MASK_U128) as usize]);
-    to_append_to.push(ENCODING_DIGITS[((value >> 35) & MASK_U128) as usize]);
-    to_append_to.push(ENCODING_DIGITS[((value >> 30) & MASK_U128) as usize]);
-    to_append_to.push(ENCODING_DIGITS[((value >> 25) & MASK_U128) as usize]);
-    to_append_to.push(ENCODING_DIGITS[((value >> 20) & MASK_U128) as usize]);
-    to_append_to.push(ENCODING_DIGITS[((value >> 15) & MASK_U128) as usize]);
-    to_append_to.push(ENCODING_DIGITS[((value >> 10) & MASK_U128) as usize]);
-    to_append_to.push(ENCODING_DIGITS[((value >> 5) & MASK_U128) as usize]);
-    to_append_to.push(ENCODING_DIGITS[(value & MASK_U128) as usize]);
+    to_append_to.push_str(as_str(&encode_crockford_u128(value)));
 }
 
 /// Parses the given [crockford Base32][crockford] string into a `u128`.
 ///
-/// [crockford]: https://crockford.com/wrmg/base32.html
+/// [crockford]: https://www.crockford.com/base32.html
 ///
 /// # Examples
 /// ```
 /// # use rusty_ulid::crockford::*;
-/// let parsed = parse_crockford_u128("0000000000000000000000007Z");
+/// const PARSED: Result<u128, DecodingError> =
+///     parse_crockford_u128("0000000000000000000000007Z");
 ///
-/// assert_eq!(Ok(0xFF), parsed);
+/// assert_eq!(Ok(0xFF), PARSED);
 /// ```
 ///
 /// When decoding, upper and lower case letters are accepted,
@@ -220,10 +221,7 @@ pub fn append_crockford_u128(value: u128, to_append_to: &mut String) {
 ///
 /// let parsed = parse_crockford_u128("00000000000000000x1iIlLoO0")?;
 ///
-/// let mut string_representation = String::new();
-/// append_crockford_u128(parsed, &mut string_representation);
-///
-/// assert_eq!(string_representation, "00000000000000000X11111000");
+/// assert_eq!(encode_crockford_u128(parsed), *b"00000000000000000X11111000");
 /// # Ok::<(), rusty_ulid::DecodingError>(())
 /// ```
 ///
@@ -270,52 +268,16 @@ pub fn append_crockford_u128(value: u128, to_append_to: &mut String) {
 ///
 /// assert_eq!(Err(DecodingError::InvalidChar('U')), nope);
 /// ```
-pub fn parse_crockford_u128(input: &str) -> Result<u128, DecodingError> {
-    let length = input.len();
-    if length != 26 {
-        return Err(DecodingError::InvalidLength);
+pub const fn parse_crockford_u128(input: &str) -> Result<u128, DecodingError> {
+    match parse_crockford_u64_tuple(input) {
+        Ok((high, low)) => Ok(((high as u128) << 64) | low as u128),
+        Err(e) => Err(e),
     }
-
-    let mut chars = input.chars();
-
-    let highest = resolve_u128_value_for_char(chars.next().unwrap())?;
-    if highest > 7 {
-        return Err(DecodingError::DataTypeOverflow);
-    }
-
-    let mut result: u128 = highest << 125;
-    result |= resolve_u128_value_for_char(chars.next().unwrap())? << 120;
-    result |= resolve_u128_value_for_char(chars.next().unwrap())? << 115;
-    result |= resolve_u128_value_for_char(chars.next().unwrap())? << 110;
-    result |= resolve_u128_value_for_char(chars.next().unwrap())? << 105;
-    result |= resolve_u128_value_for_char(chars.next().unwrap())? << 100;
-    result |= resolve_u128_value_for_char(chars.next().unwrap())? << 95;
-    result |= resolve_u128_value_for_char(chars.next().unwrap())? << 90;
-    result |= resolve_u128_value_for_char(chars.next().unwrap())? << 85;
-    result |= resolve_u128_value_for_char(chars.next().unwrap())? << 80;
-    result |= resolve_u128_value_for_char(chars.next().unwrap())? << 75;
-    result |= resolve_u128_value_for_char(chars.next().unwrap())? << 70;
-    result |= resolve_u128_value_for_char(chars.next().unwrap())? << 65;
-    result |= resolve_u128_value_for_char(chars.next().unwrap())? << 60;
-    result |= resolve_u128_value_for_char(chars.next().unwrap())? << 55;
-    result |= resolve_u128_value_for_char(chars.next().unwrap())? << 50;
-    result |= resolve_u128_value_for_char(chars.next().unwrap())? << 45;
-    result |= resolve_u128_value_for_char(chars.next().unwrap())? << 40;
-    result |= resolve_u128_value_for_char(chars.next().unwrap())? << 35;
-    result |= resolve_u128_value_for_char(chars.next().unwrap())? << 30;
-    result |= resolve_u128_value_for_char(chars.next().unwrap())? << 25;
-    result |= resolve_u128_value_for_char(chars.next().unwrap())? << 20;
-    result |= resolve_u128_value_for_char(chars.next().unwrap())? << 15;
-    result |= resolve_u128_value_for_char(chars.next().unwrap())? << 10;
-    result |= resolve_u128_value_for_char(chars.next().unwrap())? << 5;
-    result |= resolve_u128_value_for_char(chars.next().unwrap())?;
-
-    Ok(result)
 }
 
 /// Appends the [crockford Base32][crockford] representation of the `(u64, u64)` to `to_append_to`.
 ///
-/// [crockford]: https://crockford.com/wrmg/base32.html
+/// [crockford]: https://www.crockford.com/base32.html
 ///
 /// # Examples
 ///
@@ -354,49 +316,23 @@ pub fn parse_crockford_u128(input: &str) -> Result<u128, DecodingError> {
 ///
 /// assert_eq!(a_string, "7ZZZZZZZZZZZZZZZZZZZZZZZZZ");
 /// ```
+#[cfg(feature = "alloc")]
 pub fn append_crockford_u64_tuple(value: (u64, u64), to_append_to: &mut String) {
-    to_append_to.push(ENCODING_DIGITS[(value.0 >> 61) as usize]);
-    to_append_to.push(ENCODING_DIGITS[((value.0 >> 56) & MASK_U64) as usize]);
-    to_append_to.push(ENCODING_DIGITS[((value.0 >> 51) & MASK_U64) as usize]);
-    to_append_to.push(ENCODING_DIGITS[((value.0 >> 46) & MASK_U64) as usize]);
-    to_append_to.push(ENCODING_DIGITS[((value.0 >> 41) & MASK_U64) as usize]);
-    to_append_to.push(ENCODING_DIGITS[((value.0 >> 36) & MASK_U64) as usize]);
-    to_append_to.push(ENCODING_DIGITS[((value.0 >> 31) & MASK_U64) as usize]);
-    to_append_to.push(ENCODING_DIGITS[((value.0 >> 26) & MASK_U64) as usize]);
-    to_append_to.push(ENCODING_DIGITS[((value.0 >> 21) & MASK_U64) as usize]);
-    to_append_to.push(ENCODING_DIGITS[((value.0 >> 16) & MASK_U64) as usize]);
-    to_append_to.push(ENCODING_DIGITS[((value.0 >> 11) & MASK_U64) as usize]);
-    to_append_to.push(ENCODING_DIGITS[((value.0 >> 6) & MASK_U64) as usize]);
-    to_append_to.push(ENCODING_DIGITS[((value.0 >> 1) & MASK_U64) as usize]);
-
-    let split = ((value.0 << 4) & MASK_U64) | ((value.1 >> 60) & MASK_U64);
-    to_append_to.push(ENCODING_DIGITS[split as usize]);
-
-    to_append_to.push(ENCODING_DIGITS[((value.1 >> 55) & MASK_U64) as usize]);
-    to_append_to.push(ENCODING_DIGITS[((value.1 >> 50) & MASK_U64) as usize]);
-    to_append_to.push(ENCODING_DIGITS[((value.1 >> 45) & MASK_U64) as usize]);
-    to_append_to.push(ENCODING_DIGITS[((value.1 >> 40) & MASK_U64) as usize]);
-    to_append_to.push(ENCODING_DIGITS[((value.1 >> 35) & MASK_U64) as usize]);
-    to_append_to.push(ENCODING_DIGITS[((value.1 >> 30) & MASK_U64) as usize]);
-    to_append_to.push(ENCODING_DIGITS[((value.1 >> 25) & MASK_U64) as usize]);
-    to_append_to.push(ENCODING_DIGITS[((value.1 >> 20) & MASK_U64) as usize]);
-    to_append_to.push(ENCODING_DIGITS[((value.1 >> 15) & MASK_U64) as usize]);
-    to_append_to.push(ENCODING_DIGITS[((value.1 >> 10) & MASK_U64) as usize]);
-    to_append_to.push(ENCODING_DIGITS[((value.1 >> 5) & MASK_U64) as usize]);
-    to_append_to.push(ENCODING_DIGITS[(value.1 & MASK_U64) as usize]);
+    to_append_to.push_str(as_str(&encode_crockford_u64_tuple(value)));
 }
 
 /// Parses the given [crockford Base32][crockford] string into a `(u64, u64)`.
 ///
-/// [crockford]: https://crockford.com/wrmg/base32.html
+/// [crockford]: https://www.crockford.com/base32.html
 ///
 /// # Examples
 /// ```
 /// use rusty_ulid::crockford::*;
 ///
-/// let parsed = parse_crockford_u64_tuple("0000000000000000000000007Z");
+/// const PARSED: Result<(u64, u64), DecodingError> =
+///     parse_crockford_u64_tuple("0000000000000000000000007Z");
 ///
-/// assert_eq!(Ok((0, 0xFF)), parsed);
+/// assert_eq!(Ok((0, 0xFF)), PARSED);
 /// ```
 ///
 /// When decoding, upper and lower case letters are accepted,
@@ -407,10 +343,7 @@ pub fn append_crockford_u64_tuple(value: (u64, u64), to_append_to: &mut String) 
 ///
 /// let parsed = parse_crockford_u64_tuple("00000000000000000x1iIlLoO0")?;
 ///
-/// let mut string_representation = String::new();
-/// append_crockford_u64_tuple(parsed, &mut string_representation);
-///
-/// assert_eq!(string_representation, "00000000000000000X11111000");
+/// assert_eq!(encode_crockford_u64_tuple(parsed), *b"00000000000000000X11111000");
 /// # Ok::<(), rusty_ulid::DecodingError>(())
 /// ```
 ///
@@ -457,56 +390,92 @@ pub fn append_crockford_u64_tuple(value: (u64, u64), to_append_to: &mut String) 
 ///
 /// assert_eq!(Err(DecodingError::InvalidChar('U')), nope);
 /// ```
-pub fn parse_crockford_u64_tuple(input: &str) -> Result<(u64, u64), DecodingError> {
-    let length = input.len();
-    if length != 26 {
+pub const fn parse_crockford_u64_tuple(input: &str) -> Result<(u64, u64), DecodingError> {
+    let bytes = input.as_bytes();
+    if bytes.len() != 26 {
         return Err(DecodingError::InvalidLength);
     }
 
-    let mut chars = input.chars();
-    let highest = resolve_u64_value_for_char(chars.next().unwrap())?;
-    if highest > 7 {
+    let first = DECODING_DIGITS[bytes[0] as usize];
+    if first == INVALID_DIGIT {
+        return Err(invalid_char(input, 0));
+    }
+    // Only three bits of the first digit fit into 128 bits.
+    if first > 7 {
         return Err(DecodingError::DataTypeOverflow);
     }
 
-    let mut high: u64 = highest << 61;
-    high |= resolve_u64_value_for_char(chars.next().unwrap())? << 56;
-    high |= resolve_u64_value_for_char(chars.next().unwrap())? << 51;
-    high |= resolve_u64_value_for_char(chars.next().unwrap())? << 46;
-    high |= resolve_u64_value_for_char(chars.next().unwrap())? << 41;
-    high |= resolve_u64_value_for_char(chars.next().unwrap())? << 36;
-    high |= resolve_u64_value_for_char(chars.next().unwrap())? << 31;
-    high |= resolve_u64_value_for_char(chars.next().unwrap())? << 26;
-    high |= resolve_u64_value_for_char(chars.next().unwrap())? << 21;
-    high |= resolve_u64_value_for_char(chars.next().unwrap())? << 16;
-    high |= resolve_u64_value_for_char(chars.next().unwrap())? << 11;
-    high |= resolve_u64_value_for_char(chars.next().unwrap())? << 6;
-    high |= resolve_u64_value_for_char(chars.next().unwrap())? << 1;
+    let mut high = first as u64;
+    let mut i = 1;
+    while i < 13 {
+        let digit = DECODING_DIGITS[bytes[i] as usize];
+        if digit == INVALID_DIGIT {
+            return Err(invalid_char(input, i));
+        }
+        high = (high << 5) | digit as u64;
+        i += 1;
+    }
 
-    let split = resolve_u64_value_for_char(chars.next().unwrap())?;
-    high |= split >> 4;
+    // Digit 14 straddles the two halves. Its top bit completes high.
+    let digit = DECODING_DIGITS[bytes[i] as usize];
+    if digit == INVALID_DIGIT {
+        return Err(invalid_char(input, i));
+    }
+    high = (high << 1) | ((digit >> 4) as u64);
+    // The remaining 12 digits shift the top bit out of low.
+    let mut low = digit as u64;
+    i += 1;
 
-    let mut low: u64 = split << 60;
-
-    low |= resolve_u64_value_for_char(chars.next().unwrap())? << 55;
-    low |= resolve_u64_value_for_char(chars.next().unwrap())? << 50;
-    low |= resolve_u64_value_for_char(chars.next().unwrap())? << 45;
-    low |= resolve_u64_value_for_char(chars.next().unwrap())? << 40;
-    low |= resolve_u64_value_for_char(chars.next().unwrap())? << 35;
-    low |= resolve_u64_value_for_char(chars.next().unwrap())? << 30;
-    low |= resolve_u64_value_for_char(chars.next().unwrap())? << 25;
-    low |= resolve_u64_value_for_char(chars.next().unwrap())? << 20;
-    low |= resolve_u64_value_for_char(chars.next().unwrap())? << 15;
-    low |= resolve_u64_value_for_char(chars.next().unwrap())? << 10;
-    low |= resolve_u64_value_for_char(chars.next().unwrap())? << 5;
-    low |= resolve_u64_value_for_char(chars.next().unwrap())?;
-
+    while i < 26 {
+        let digit = DECODING_DIGITS[bytes[i] as usize];
+        if digit == INVALID_DIGIT {
+            return Err(invalid_char(input, i));
+        }
+        low = (low << 5) | digit as u64;
+        i += 1;
+    }
     Ok((high, low))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn const_parsers_accept_aliases_and_maximum() {
+        const MAX: Result<u128, DecodingError> = parse_crockford_u128("7zzzzzzzzzzzzzzzzzzzzzzzzz");
+        const ALIASES: Result<(u64, u64), DecodingError> =
+            parse_crockford_u64_tuple("OOOOOOOOOOOOOOOOOOOOOOOOil");
+        assert_eq!(MAX, Ok(u128::MAX));
+        assert_eq!(ALIASES, Ok((0, 33)));
+    }
+
+    #[test]
+    fn const_parsers_preserve_error_priority() {
+        const SHORT: Result<u128, DecodingError> = parse_crockford_u128("8!");
+        const OVERFLOW: Result<(u64, u64), DecodingError> =
+            parse_crockford_u64_tuple("8UUUUUUUUUUUUUUUUUUUUUUUUU");
+        const INVALID: Result<u128, DecodingError> =
+            parse_crockford_u128("0000000000000€!000000000");
+
+        assert_eq!(SHORT, Err(DecodingError::InvalidLength));
+        assert_eq!(OVERFLOW, Err(DecodingError::DataTypeOverflow));
+        assert_eq!(INVALID, Err(DecodingError::InvalidChar('€')));
+    }
+
+    #[test]
+    fn invalid_char_preserves_unicode_at_every_byte_offset() {
+        for c in ['!', 'é', '€', '🦀', char::MAX] {
+            for i in 0..=26 - c.len_utf8() {
+                let mut bytes = [b'0'; 26];
+                let _ = c.encode_utf8(&mut bytes[i..]);
+                let input = core::str::from_utf8(&bytes).unwrap();
+                let error = DecodingError::InvalidChar(c);
+                assert_eq!(parse_crockford_u64_tuple(input), Err(error));
+                assert_eq!(parse_crockford_u128(input), Err(error));
+            }
+        }
+    }
 
     #[test]
     fn append_crockford_u128_test_cases() {
@@ -1021,6 +990,24 @@ mod tests {
     }
 
     #[test]
+    fn reject_non_ascii_trailing_char_that_truncates_to_zero_digit() {
+        let input = "0000000000000000000000\u{10030}";
+        let error = DecodingError::InvalidChar('\u{10030}');
+        assert_eq!(input.len(), 26);
+        assert_eq!(parse_crockford_u128(input), Err(error));
+        assert_eq!(parse_crockford_u64_tuple(input), Err(error));
+    }
+
+    #[test]
+    fn reject_non_ascii_leading_char_that_truncates_to_eight_digit() {
+        let input = "\u{10038}0000000000000000000000";
+        let error = DecodingError::InvalidChar('\u{10038}');
+        assert_eq!(input.len(), 26);
+        assert_eq!(parse_crockford_u128(input), Err(error));
+        assert_eq!(parse_crockford_u64_tuple(input), Err(error));
+    }
+
+    #[test]
     fn decoding_error_display_trait() {
         single_decoding_error_display_trait(DecodingError::InvalidLength, "invalid length");
         single_decoding_error_display_trait(
@@ -1038,23 +1025,31 @@ mod tests {
     }
 
     fn single_append_crockford_u128(value: u128, expected_result: &str) {
-        let mut a_string = String::new();
-        append_crockford_u128(value, &mut a_string);
-        println!("{a_string}");
-        assert_eq!(expected_result, a_string);
+        assert_eq!(expected_result.as_bytes(), encode_crockford_u128(value));
+        #[cfg(feature = "alloc")]
+        {
+            let mut text = String::from("id=");
+            append_crockford_u128(value, &mut text);
+            assert_eq!(text.strip_prefix("id="), Some(expected_result));
+        }
     }
 
     fn single_parse_crockford_u128(value: &str, expected_result: Result<u128, DecodingError>) {
         let result = parse_crockford_u128(value);
-        println!("parse_crockford_u128({value}) => {result:?}");
         assert_eq!(result, expected_result);
     }
 
     fn single_append_crockford_u64_tuple(value: (u64, u64), expected_result: &str) {
-        let mut a_string = String::new();
-        append_crockford_u64_tuple(value, &mut a_string);
-        println!("{a_string}");
-        assert_eq!(expected_result, a_string);
+        assert_eq!(
+            expected_result.as_bytes(),
+            encode_crockford_u64_tuple(value)
+        );
+        #[cfg(feature = "alloc")]
+        {
+            let mut text = String::from("id=");
+            append_crockford_u64_tuple(value, &mut text);
+            assert_eq!(text.strip_prefix("id="), Some(expected_result));
+        }
     }
 
     fn single_parse_crockford_u64_tuple(
@@ -1066,7 +1061,7 @@ mod tests {
     }
 
     fn single_decoding_error_display_trait(error: DecodingError, expected_result: &str) {
-        let result = format!("{error}");
+        let result = std::format!("{error}");
         assert_eq!(result, expected_result)
     }
 }

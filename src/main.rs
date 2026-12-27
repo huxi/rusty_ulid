@@ -28,7 +28,7 @@
  * you may not use this file except in compliance with the License.
  * You may obtain a copy of the License at
  *
- *     http://www.apache.org/licenses/LICENSE-2.0
+ *     https://www.apache.org/licenses/LICENSE-2.0
  *
  * Unless required by applicable law or agreed to in writing, software
  * distributed under the License is distributed on an "AS IS" BASIS,
@@ -68,7 +68,7 @@ fn main() {
     std::process::exit(exit_code);
 }
 
-#[cfg(all(feature = "rand", any(feature = "chrono", feature = "time")))]
+#[cfg(feature = "rand")]
 fn generate_ulid(verbose: bool) -> i32 {
     let ulid = Ulid::generate();
     print(&ulid, verbose);
@@ -76,7 +76,7 @@ fn generate_ulid(verbose: bool) -> i32 {
     0
 }
 
-#[cfg(not(all(feature = "rand", any(feature = "chrono", feature = "time"))))]
+#[cfg(not(feature = "rand"))]
 fn generate_ulid(_verbose: bool) -> i32 {
     println!("Generation of ULID not supported.");
 
@@ -85,7 +85,9 @@ fn generate_ulid(_verbose: bool) -> i32 {
 
 fn print(ulid: &Ulid, verbose: bool) {
     if verbose {
-        #[cfg(all(feature = "chrono", not(feature = "time")))]
+        #[cfg(not(any(feature = "chrono", feature = "time")))]
+        println!("{ulid}\n{}\n", ulid.timestamp());
+        #[cfg(feature = "chrono")]
         {
             use chrono::SecondsFormat;
 
@@ -94,14 +96,16 @@ fn print(ulid: &Ulid, verbose: bool) {
                 ulid.datetime().to_rfc3339_opts(SecondsFormat::Millis, true)
             );
         }
-        #[cfg(feature = "time")]
+        #[cfg(all(feature = "time", not(feature = "chrono")))]
         {
             use time::format_description::well_known::Rfc3339;
 
-            println!(
-                "{ulid}\n{}\n",
-                ulid.offsetdatetime().format(&Rfc3339).unwrap()
-            );
+            let timestamp = ulid
+                .offsetdatetime()
+                .ok()
+                .and_then(|datetime| datetime.format(&Rfc3339).ok())
+                .unwrap_or_else(|| ulid.timestamp().to_string());
+            println!("{ulid}\n{timestamp}\n");
         }
     } else {
         println!("{ulid}");
@@ -198,7 +202,7 @@ mod tests {
     }
 
     #[cfg(not(miri))] // libc::gettimeofday
-    #[cfg(all(feature = "rand", any(feature = "chrono", feature = "time")))]
+    #[cfg(feature = "rand")]
     #[test]
     fn no_args_return_no_error() {
         let args = vec![];
@@ -208,7 +212,7 @@ mod tests {
     }
 
     #[cfg(not(miri))] // libc::gettimeofday
-    #[cfg(all(feature = "rand", any(feature = "chrono", feature = "time")))]
+    #[cfg(feature = "rand")]
     #[test]
     fn verbose_short_returns_no_error() {
         let args = vec!["-v".to_string()];
@@ -218,7 +222,7 @@ mod tests {
     }
 
     #[cfg(not(miri))] // libc::gettimeofday
-    #[cfg(all(feature = "rand", any(feature = "chrono", feature = "time")))]
+    #[cfg(feature = "rand")]
     #[test]
     fn verbose_long_returns_no_error() {
         let args = vec!["--verbose".to_string()];
@@ -227,7 +231,7 @@ mod tests {
         assert_eq!(result, 0);
     }
 
-    #[cfg(not(all(feature = "rand", any(feature = "chrono", feature = "time"))))]
+    #[cfg(not(feature = "rand"))]
     #[test]
     fn no_args_return_no_error() {
         let args = vec![];
@@ -236,7 +240,7 @@ mod tests {
         assert_eq!(result, 1);
     }
 
-    #[cfg(not(all(feature = "rand", any(feature = "chrono", feature = "time"))))]
+    #[cfg(not(feature = "rand"))]
     #[test]
     fn verbose_short_returns_no_error() {
         let args = vec!["-v".to_string()];
@@ -245,7 +249,7 @@ mod tests {
         assert_eq!(result, 1);
     }
 
-    #[cfg(not(all(feature = "rand", any(feature = "chrono", feature = "time"))))]
+    #[cfg(not(feature = "rand"))]
     #[test]
     fn verbose_long_returns_no_error() {
         let args = vec!["--verbose".to_string()];

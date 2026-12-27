@@ -47,7 +47,7 @@ fn invalid_ulid_is_reported_on_stderr() {
     );
 }
 
-#[cfg(all(feature = "rand", any(feature = "chrono", feature = "time")))]
+#[cfg(feature = "rand")]
 #[test]
 fn no_args_generates_a_ulid() {
     let output = run(&[]);
@@ -58,7 +58,67 @@ fn no_args_generates_a_ulid() {
     assert_eq!(text.parse::<rusty_ulid::Ulid>().unwrap().to_string(), text);
 }
 
-#[cfg(not(all(feature = "rand", any(feature = "chrono", feature = "time"))))]
+#[cfg(all(feature = "rand", not(any(feature = "time", feature = "chrono"))))]
+#[test]
+fn verbose_generation_without_date_libraries_prints_unix_milliseconds() {
+    let output = run(&["-v"]);
+    assert!(output.status.success());
+    assert!(output.stderr.is_empty());
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    let mut lines = stdout.lines();
+    let ulid = lines.next().unwrap().parse::<rusty_ulid::Ulid>().unwrap();
+    assert_eq!(lines.next().unwrap(), ulid.timestamp().to_string());
+}
+
+#[cfg(feature = "chrono")]
+#[test]
+fn verbose_chrono_prints_utc_with_milliseconds() {
+    let ulid = "01CB2EMMMV8P51SCR9ZH8K64CX";
+    let output = run(&["-v", ulid]);
+    assert!(output.status.success());
+    assert!(output.stderr.is_empty());
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        format!("{ulid}\n2018-04-14T16:08:33.691Z\n\n")
+    );
+}
+
+#[cfg(feature = "chrono")]
+#[test]
+fn verbose_chrono_formats_five_digit_years_and_continues() {
+    let last = "76EZ91ZPZZ0000000000000000";
+    let first_extended = "76EZ91ZQ000000000000000000";
+    let max = "7ZZZZZZZZZZZZZZZZZZZZZZZZZ";
+    let epoch = "00000000000000000000000000";
+    let output = run(&["--verbose", last, first_extended, max, epoch]);
+    assert!(output.status.success());
+    assert!(output.stderr.is_empty());
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        format!(
+            "{last}\n9999-12-31T23:59:59.999Z\n\n\
+             {first_extended}\n+10000-01-01T00:00:00.000Z\n\n\
+             {max}\n+10889-08-02T05:31:50.655Z\n\n\
+             {epoch}\n1970-01-01T00:00:00.000Z\n\n"
+        )
+    );
+}
+
+#[cfg(all(feature = "time", not(feature = "chrono")))]
+#[test]
+fn verbose_time_falls_back_to_unix_milliseconds_and_continues() {
+    let max = "7ZZZZZZZZZZZZZZZZZZZZZZZZZ";
+    let epoch = "00000000000000000000000000";
+    let output = run(&["--verbose", max, epoch]);
+    assert!(output.status.success());
+    assert!(output.stderr.is_empty());
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        format!("{max}\n281474976710655\n\n{epoch}\n1970-01-01T00:00:00Z\n\n")
+    );
+}
+
+#[cfg(not(feature = "rand"))]
 #[test]
 fn no_args_reports_unsupported_generation() {
     let output = run(&[]);

@@ -28,7 +28,7 @@
  * you may not use this file except in compliance with the License.
  * You may obtain a copy of the License at
  *
- *     http://www.apache.org/licenses/LICENSE-2.0
+ *     https://www.apache.org/licenses/LICENSE-2.0
  *
  * Unless required by applicable law or agreed to in writing, software
  * distributed under the License is distributed on an "AS IS" BASIS,
@@ -44,8 +44,9 @@ use criterion::{Criterion, criterion_group, criterion_main};
 use rusty_ulid::*;
 use std::str::FromStr;
 
+#[cfg(all(feature = "std", feature = "rand"))]
 #[allow(clippy::redundant_closure)]
-fn criterion_benchmark(c: &mut Criterion) {
+fn generation(c: &mut Criterion) {
     c.bench_function("generate_ulid_string", |b| {
         b.iter(|| generate_ulid_string())
     });
@@ -70,6 +71,16 @@ fn criterion_benchmark(c: &mut Criterion) {
     });
 
     c.bench_function("generate_ulid_bytes", |b| b.iter(|| generate_ulid_bytes()));
+}
+
+fn criterion_benchmark(c: &mut Criterion) {
+    #[cfg(all(feature = "std", feature = "rand"))]
+    generation(c);
+
+    let ulid = Ulid::from(0x0162_A27A_F618_6CAA_E4AC_35F1_ED78_7B67);
+    c.bench_function("to_ascii", |b| {
+        b.iter(|| std::hint::black_box(ulid).to_ascii())
+    });
 
     c.bench_function("from_str", |b| {
         b.iter(|| Ulid::from_str("01CAH7NXGRDJNE9B1NY7PQGYV7"))
@@ -83,6 +94,7 @@ fn criterion_benchmark(c: &mut Criterion) {
         b.iter(|| crockford::parse_crockford_u64_tuple("01CAH7NXGRDJNE9B1NY7PQGYV7"))
     });
 
+    #[cfg(feature = "alloc")]
     c.bench_function("append_crockford_u128", |b| {
         b.iter(|| {
             let mut string = String::with_capacity(26);
@@ -93,6 +105,7 @@ fn criterion_benchmark(c: &mut Criterion) {
             string
         })
     });
+    #[cfg(feature = "alloc")]
     c.bench_function("append_crockford_u64_tuple", |b| {
         b.iter(|| {
             let mut string = String::with_capacity(26);

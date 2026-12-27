@@ -9,6 +9,7 @@ cargo-fuzz = true
 
 [dependencies]
 libfuzzer-sys = "0.4"
+rand = { version = "0.10", default-features = false }
 
 [dependencies.rusty_ulid]
 path = ".."
@@ -31,3 +32,15 @@ path = "fuzz_targets/fuzz_from_byte_slice.rs"
 [[bin]]
 name = "fuzz_from_byte_array"
 path = "fuzz_targets/fuzz_from_byte_array.rs"
+
+[[bin]]
+name = "fuzz_increment"
+path = "fuzz_targets/fuzz_increment.rs"
+
+[[bin]]
+name = "fuzz_monotonic"
+path = "fuzz_targets/fuzz_monotonic.rs"
+
+[[bin]]
+name = "fuzz_ordering"
+path = "fuzz_targets/fuzz_ordering.rs"

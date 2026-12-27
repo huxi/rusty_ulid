@@ -28,7 +28,7 @@
  * you may not use this file except in compliance with the License.
  * You may obtain a copy of the License at
  *
- *     http://www.apache.org/licenses/LICENSE-2.0
+ *     https://www.apache.org/licenses/LICENSE-2.0
  *
  * Unless required by applicable law or agreed to in writing, software
  * distributed under the License is distributed on an "AS IS" BASIS,
@@ -39,8 +39,37 @@
 
 #![no_main]
 use libfuzzer_sys::fuzz_target;
-use rusty_ulid::Ulid;
+use rusty_ulid::{Ulid, crockford};
+
+// Read five bits at a time from the least significant end, independently
+// of the production encoder's split into two u64 halves.
+fn reference_encode(mut value: u128) -> [u8; 26] {
+    let mut digits = [0; 26];
+    for digit in digits.iter_mut().rev() {
+        *digit = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ"[(value & 31) as usize];
+        value >>= 5;
+    }
+    digits
+}
 
 fuzz_target!(|data: [u8; 16]| {
-    let _: Ulid = data.into();
+    let value = u128::from_be_bytes(data);
+    let halves = ((value >> 64) as u64, value as u64);
+    let ulid = Ulid::from_bytes(data);
+    assert_eq!(ulid.to_bytes(), data);
+    assert_eq!(ulid.to_u128(), value);
+    assert_eq!(ulid.timestamp(), (value >> 80) as u64);
+    assert_eq!(Ulid::from_u128(value), ulid);
+    assert_eq!(Ulid::from(data), ulid);
+    assert_eq!(Ulid::from(halves), ulid);
+    assert_eq!(<(u64, u64)>::from(ulid), halves);
+
+    let ascii = reference_encode(value);
+    let text = std::str::from_utf8(&ascii).unwrap();
+    assert_eq!(ulid.to_ascii(), ascii);
+    assert_eq!(crockford::encode_crockford_u128(value), ascii);
+    assert_eq!(crockford::encode_crockford_u64_tuple(halves), ascii);
+    assert_eq!(ulid.to_string(), text);
+    assert_eq!(format!("{ulid}"), text);
+    assert_eq!(Ulid::parse(text), Ok(ulid));
 });

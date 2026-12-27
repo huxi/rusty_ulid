@@ -2,10 +2,165 @@
 
 All notable changes to this project will be documented in this file.
 
-The format is based on [Keep a Changelog](http://keepachangelog.com/en/1.0.0/)
-and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.html).
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
+and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased][unreleased]
+
+## [3.0.0] - 2026-12-29
+
+### Breaking changes and migration from 2.x
+
+**Existing ULIDs need no data migration.** The canonical text, 16-byte big-endian
+representation and Serde formats are unchanged. Version 3.0.0 requires Rust 1.89 or later.
+
+#### Cargo features
+
+The default features changed from `rand`, `time` and `serde` to `std` and `rand`.
+To keep the 2.x defaults for timestamp conversion and serialization, enable
+`time` and `serde` explicitly in `Cargo.toml`.
+
+```toml
+[dependencies]
+rusty_ulid = { version = "3", features = ["time", "serde"] }
+```
+
+For generation, parsing and formatting alone, `rusty_ulid = "3"` is sufficient.
+If you set `default-features = false`, select the features your code uses.
+
+| Functionality | Required features |
+| --- | --- |
+| Parsing, binary conversions, timestamp extraction and `Display` | None |
+| Inherent `Ulid::to_string()` and both `crockford::append_crockford_*` functions | `alloc` |
+| Generation with a caller-supplied timestamp and RNG | `rand` |
+| Generation with the system clock and thread-local RNG | `std` and `rand` |
+| Serde serialization and deserialization | `serde` |
+| `Ulid::offsetdatetime()` | `time` |
+| `Ulid::datetime()` | `chrono` |
+| CLI validation and generation | `std` for validation, plus `rand` for generation |
+
+`std` includes `alloc`. The `time`, `chrono`, `rocket` and `schemars` features each enable `std`.
+
+- The `chrono` integration now requires Chrono 0.4.34 or later. If you use `Utc::now()`, enable `clock` on your own `chrono` dependency.
+- Upgrading directly from 2.0.0? If you supply an RNG or derive `JsonSchema`, use versions compatible with `rand` 0.10 and `schemars` 1, respectively. Both changed in [2.0.1].
+
+#### Renamed methods
+
+| 2.x | 3.0.0 |
+| --- | --- |
+| `increment()` | `wrapping_increment()` |
+| `next_monotonic()` | `increment_or_generate()` |
+| `next_monotonic_from_timestamp_with_rng()` | `increment_or_generate_from_timestamp_with_rng()` |
+| `next_monotonic_from_timestamp_with_rng_and_postprocessor()` | `increment_or_generate_from_timestamp_with_rng_and_postprocessor()` |
+
+`wrapping_increment()` keeps the timestamp fixed and wraps the random part to
+zero on overflow, as `increment()` did. Use `checked_increment()` to detect overflow.
+
+The `increment_or_generate` methods can return a smaller ULID on overflow or
+clock rollback. For strictly increasing IDs, use the `next_strictly_monotonic`
+methods. They keep their names and return `None` if the candidate, after any
+postprocessing, is less than or equal to the previous ULID.
+
+#### Monotonic ULID generation
+
+**Check seeded RNGs even if your code still compiles.** When the timestamp
+changes, the default monotonic methods now clear the highest random bit.
+This can change the output for the same seed and leaves room for at least
+2^79 increments at the new timestamp. Increments still use all 80 bits.
+
+| Method (3.0.0 names) | Fresh random bits in 2.x | Fresh random bits in 3.0.0 |
+| --- | ---: | ---: |
+| `generate()` and `from_timestamp_with_rng()` | 80 | 80 |
+| `increment_or_generate()` and its `_from_timestamp_with_rng` variant | 80 | 79 |
+| `next_strictly_monotonic()` and its `_from_timestamp_with_rng` variant | 80 | 79 |
+| Both `_and_postprocessor` variants with `None` as the postprocessor | 80 | 80 |
+
+**2.x**
+
+```rust
+let next = Ulid::next_monotonic_from_timestamp_with_rng(previous, timestamp, &mut rng);
+```
+
+**3.0.0 with the new 79-bit default**
+
+```rust
+let next = Ulid::increment_or_generate_from_timestamp_with_rng(previous, timestamp, &mut rng);
+```
+
+**3.0.0 with the previous 80-bit behavior**
+
+```rust
+let next = Ulid::increment_or_generate_from_timestamp_with_rng_and_postprocessor(
+    Some(previous),
+    timestamp,
+    &mut rng,
+    None,
+);
+```
+
+Wrap the previous ULID in `Some` and pass `None` as the postprocessor.
+For strict ordering, use
+`Ulid::next_strictly_monotonic_from_timestamp_with_rng_and_postprocessor`
+with the same arguments. If you used the system-clock methods in 2.x, supply
+Unix milliseconds and an RNG yourself to retain all 80 random bits.
+
+#### Timestamp conversion
+
+With the `time` feature, `Ulid::offsetdatetime()` now returns
+`Result<time::OffsetDateTime, time::error::ComponentRange>`. Handle the error
+or propagate it with `?` if the enclosing function supports it.
+
+```rust
+// 2.x
+let datetime = ulid.offsetdatetime();
+
+// 3.0.0
+let datetime = ulid.offsetdatetime()?;
+```
+
+A valid ULID can represent dates through year 10889. Without `time/large-dates`,
+`time` supports dates only through year 9999. With `chrono`, `Ulid::datetime()`
+still covers the full ULID range.
+
+#### Command-line interface
+
+The default output of `-v` and `--verbose` changed from RFC 3339 to Unix
+milliseconds.
+
+**We recommend installing the CLI with the `chrono` feature** for consistent
+human-readable UTC timestamps across the entire ULID range.
+
+| Installation | Verbose timestamp output |
+| --- | --- |
+| `cargo install rusty_ulid --features chrono` (recommended) | RFC 3339 through year 9999, then expanded ISO 8601 with a signed five-digit year |
+| `cargo install rusty_ulid` | Unix milliseconds |
+| `cargo install rusty_ulid --features time` | RFC 3339 through year 9999, then Unix milliseconds |
+
+When both features are enabled, `chrono` now takes precedence over `time`.
+From a local checkout, `just install` enables `chrono`.
+
+### Added
+
+- Support heap-free `no_std` builds with default features disabled. Parsing, formatting with `Display`, conversions and timestamp extraction work with `core` alone. The optional `rand` and `serde` integrations also work without `std` or `alloc`.
+- Add `Ulid::to_ascii()`, `crockford::encode_crockford_u128()` and `crockford::encode_crockford_u64_tuple()` for allocation-free `[u8; 26]` output.
+- Add `Ulid::parse()`, `from_u128()`, `to_u128()`, `from_bytes()` and `to_bytes()` for compile-time parsing and binary conversions.
+- Support constant evaluation of both Crockford parsers and encoders, `to_ascii()`, `timestamp()`, `with_random_msb_cleared()` and both increment methods without features. This also works for `datetime()` with `chrono` and `offsetdatetime()` with `time`.
+- Add `Ulid::MIN` and `Ulid::MAX` for the smallest and largest ULIDs.
+- Add `Ulid::generate_monotonic_seed()` and `with_random_msb_cleared()` to reserve space for at least 2^79 increments at a fixed timestamp. The new `checked_increment()` returns `None` on overflow.
+- Convert to a Jiff 1.x timestamp with `Ulid::jiff_timestamp()` and the optional `jiff` feature, even without `std` or `alloc`. Out-of-range timestamps return `jiff::Error`.
+- Check eight `no_std` configurations on `thumbv7em-none-eabi` in CI. Expand the [fuzz suite](fuzz/README.md) from three to six targets covering parsing, binary conversions, increments, monotonic generation and ordering.
+
+### Changed
+
+- Lower the minimum supported Rust version from 1.95 in 2.0.3 to 1.89.
+- Read the system clock with `std::time::SystemTime` so generation no longer requires a date and time library.
+- Format ULIDs and serialize human-readable values without allocating a temporary string.
+- Optimize Crockford decoding, fixed-timestamp increments and the default postprocessor for monotonic generation. Tolerant parsing and public callback signatures are unchanged.
+
+### Fixed
+
+- Fix an integer overflow in `Ulid::offsetdatetime()` that could cause a panic or return an incorrect date for timestamps at or after `2554-07-21T23:34:33.710Z`.
+- Fix both Crockford parsers on targets with 16-bit pointers. Certain Unicode characters could cause a panic or a spurious `DataTypeOverflow` error. Both parsers now return `InvalidChar` with the original character.
 
 ## [2.0.3] - 2026-12-26
 ### Changed
@@ -77,7 +232,7 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 - `cargo update`
 
 ### Fixed
-- [`#![deny(warnings)]`](https://github.com/rust-unofficial/patterns/blob/main/anti_patterns/deny-warnings.md) anti-pattern
+- [`#![deny(warnings)]`](https://rust-unofficial.github.io/patterns/anti_patterns/deny-warnings.html) anti-pattern
 
 ## [0.9.2] - 2020-01-10
 ### Changed
@@ -213,7 +368,8 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 ### Added
 - Everything. This was the initial release.
 
-[unreleased]: https://github.com/huxi/rusty_ulid/compare/2.0.3...HEAD
+[unreleased]: https://github.com/huxi/rusty_ulid/compare/3.0.0...HEAD
+[3.0.0]: https://github.com/huxi/rusty_ulid/compare/2.0.3...3.0.0
 [2.0.3]: https://github.com/huxi/rusty_ulid/compare/2.0.2...2.0.3
 [2.0.2]: https://github.com/huxi/rusty_ulid/compare/2.0.1...2.0.2
 [2.0.1]: https://github.com/huxi/rusty_ulid/compare/2.0.0...2.0.1

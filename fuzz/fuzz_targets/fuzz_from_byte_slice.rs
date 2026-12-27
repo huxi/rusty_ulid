@@ -28,7 +28,7 @@
  * you may not use this file except in compliance with the License.
  * You may obtain a copy of the License at
  *
- *     http://www.apache.org/licenses/LICENSE-2.0
+ *     https://www.apache.org/licenses/LICENSE-2.0
  *
  * Unless required by applicable law or agreed to in writing, software
  * distributed under the License is distributed on an "AS IS" BASIS,
@@ -39,9 +39,13 @@
 
 #![no_main]
 use libfuzzer_sys::fuzz_target;
-use rusty_ulid::Ulid;
-use std::convert::TryFrom;
+use rusty_ulid::{DecodingError, Ulid};
 
 fuzz_target!(|data: &[u8]| {
-    let _ = Ulid::try_from(data);
+    let result = Ulid::try_from(data);
+    if data.len() == 16 {
+        assert_eq!(result.unwrap().to_bytes(), data);
+    } else {
+        assert_eq!(result, Err(DecodingError::InvalidLength));
+    }
 });

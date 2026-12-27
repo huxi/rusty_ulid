@@ -7,7 +7,7 @@
 //!
 //! ```toml
 //! [dependencies.rusty_ulid]
-//! version = "2"
+//! version = "3"
 //! features = ["rocket"]
 //! ```
 //!

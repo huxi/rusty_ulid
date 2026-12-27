@@ -17,11 +17,11 @@ jobs:
         os: [macos-latest, windows-latest, ubuntu-latest]
         toolchain:
           - stable
-          - '1.95'
+          - '1.89'
           - beta
           - nightly
     steps:
-      - uses: actions/checkout@v3
+      - uses: actions/checkout@v7
       - run: rustup update ${{ matrix.toolchain }} && rustup default ${{ matrix.toolchain }} && rustup component add clippy && rustup component add rustfmt
       - name: Build
         run: cargo build --verbose
@@ -29,20 +29,32 @@ jobs:
         run: cargo clippy --verbose --all-targets --all-features -- -D warnings
       - name: fmt
         run: cargo fmt --all -- --check
-      - name: doc
-        run: cargo doc
+      - name: Build documentation (default and all features)
+        env:
+          RUSTDOCFLAGS: "-D warnings"
+        run: |
+          cargo doc --no-deps
+          cargo doc --no-deps --all-features
       - name: Run tests (default features)
         run: cargo test --verbose
       - name: Run tests (no default features)
         run: cargo test --verbose --no-default-features
-      - name: Run tests (all features) [chrono time rand serde rocket schemars]
-        run: cargo test --verbose --no-default-features --features "chrono time rand serde rocket schemars"
+      - name: Run tests with alloc only
+        run: cargo test --verbose --no-default-features --features alloc
+      - name: Run tests with std only
+        run: cargo test --verbose --no-default-features --features std
+      - name: Run tests with time and serde enabled
+        run: cargo test --verbose --features "time serde"
+      - name: Run tests (all features)
+        run: cargo test --verbose --all-features
       - name: Run tests [rand]
         run: cargo test --verbose --no-default-features --features "rand"
       - name: Run tests [chrono]
         run: cargo test --verbose --no-default-features --features "chrono"
       - name: Run tests [time]
         run: cargo test --verbose --no-default-features --features "time"
+      - name: Run tests [jiff]
+        run: cargo test --verbose --no-default-features --features "jiff"
       - name: Run tests [serde]
         run: cargo test --verbose --no-default-features --features "serde"
       - name: Run tests [schemars]
@@ -51,8 +63,18 @@ jobs:
         run: cargo test --verbose --no-default-features --features "rocket"
       - name: Run tests [chrono rand serde]
         run: cargo test --verbose --no-default-features --features "chrono rand serde"
-      - name: Run tests [time rand serde]
-        run: cargo test --verbose --no-default-features --features "time rand serde"
+  no_std:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install the embedded target on the minimum supported Rust version
+        run: rustup toolchain install 1.89 --profile minimal --target thumbv7em-none-eabi
+      - name: Check the library without the standard library
+        run: |
+          for features in "" alloc rand serde jiff "rand serde" "jiff rand serde" "alloc rand serde"; do
+            echo "Checking features [$features]"
+            cargo +1.89 check --locked --lib --target thumbv7em-none-eabi --no-default-features --features "$features"
+          done
   coverage:
     runs-on: ubuntu-latest
     permissions:
@@ -70,8 +92,14 @@ jobs:
         run: cargo +stable llvm-cov --locked --no-report --all-features
       - name: Collect coverage without default features
         run: cargo +stable llvm-cov --locked --no-report --no-default-features
-      - name: Collect coverage with chrono instead of time
-        run: cargo +stable llvm-cov --locked --no-report --no-default-features --features "chrono rand serde"
+      - name: Collect coverage with jiff only
+        run: cargo +stable llvm-cov --locked --no-report --no-default-features --features jiff
+      - name: Collect coverage with default features
+        run: cargo +stable llvm-cov --locked --no-report
+      - name: Collect coverage for the CLI without generation
+        run: cargo +stable llvm-cov --locked --no-report --no-default-features --features std
+      - name: Collect coverage for the CLI with time instead of chrono
+        run: cargo +stable llvm-cov --locked --no-report --features "time serde"
       - name: Generate combined coverage report
         run: cargo +stable llvm-cov report --lcov --output-path lcov.info
       - name: Upload coverage to Codecov
